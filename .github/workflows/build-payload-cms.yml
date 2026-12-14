@@ -30,6 +30,11 @@ jobs:
       - uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_API_TOKEN }}
+          # Pinned: without a version the action asks GitHub for the latest release, and when that
+          # call is rate limited it silently installs a years-old doctl. That doctl drops newer app
+          # spec fields (egress, disable_email_obfuscation, ingress authority) on `spec get`, so the
+          # tag deploy below wrote a spec without the dedicated egress IP to production.
+          version: 2.17.0
       - name: Log in to DigitalOcean Container Registry
         shell: bash
         run: doctl registry login
