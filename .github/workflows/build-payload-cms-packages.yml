@@ -1,0 +1,61 @@
+name: Build Payload CMS Docker image (with GitHub Packages)
+
+on:
+  workflow_call:
+    secrets:
+      DIGITALOCEAN_API_TOKEN:
+        required: true
+      NPM_TOKEN:
+        description: 'Optional token for private npm packages (e.g. GitHub Packages). Exposed to the Docker build only as the BuildKit secret "npm_token".'
+        required: false
+    inputs:
+      app-name:
+        description: 'The DigitalOcean registry repository name. Defaults to the calling repository name.'
+        type: string
+        required: false
+      root-dir:
+        description: 'The Payload CMS directory containing its Dockerfile.'
+        type: string
+        required: false
+        default: './cms'
+
+# Same as build-payload-cms.yml, plus packages: read, so a caller's GITHUB_TOKEN passed as NPM_TOKEN
+# can install private @ace-ams packages from GitHub Packages. The caller must grant packages: read.
+# Temporary: once callers pass an organisation NPM_TOKEN, they go back to build-payload-cms.yml.
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_type == 'tag' && 'production' || 'acceptance' }}
+    env:
+      IMAGE: registry.digitalocean.com/${{ inputs.app-name && format('{0}/{1}', github.repository_owner, inputs.app-name) || github.repository }}:cms-${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DIGITALOCEAN_API_TOKEN }}
+          # Pinned: without a version the action asks GitHub for the latest release, and when that
+          # call is rate limited it silently installs a years-old doctl. That doctl drops newer app
+          # spec fields (egress, disable_email_obfuscation, ingress authority) on `spec get`, so the
+          # tag deploy below wrote a spec without the dedicated egress IP to production.
+          version: 2.17.0
+      - name: Log in to DigitalOcean Container Registry
+        shell: bash
+        run: doctl registry login
+      - name: Build image
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            # BuildKit secret: available to `RUN --mount=type=secret,id=npm_token`, never stored in a layer.
+            docker build --secret id=npm_token,env=NPM_TOKEN --tag "$IMAGE" "${{ inputs.root-dir }}"
+          else
+            docker build --tag "$IMAGE" "${{ inputs.root-dir }}"
+          fi
+      - name: Push image
+        shell: bash
+        run: docker push "$IMAGE"
